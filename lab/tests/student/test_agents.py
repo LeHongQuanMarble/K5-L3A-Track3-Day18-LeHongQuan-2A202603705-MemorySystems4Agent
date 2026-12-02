@@ -153,20 +153,171 @@ def test_bonus_confidence_threshold_blocks_hedged_facts(tmp_path: Path) -> None:
     assert "Hà Nội" in strict.profile_store.read_text("an")
 
 
+@pytest.mark.parametrize(
+    "message, low_or_high",
+    [
+        ("Mình đang ở Huế.", "high"),
+        ("Mình không còn ở Huế, giờ chuyển sang sống ở Hà Nội.", "high"),
+        ("Hình như mình đang ở Huế.", "low"),
+        ("Chắc là mình làm backend engineer.", "low"),
+        ("Nghe nói mình sắp chuyển sang sống ở Vinh.", "low"),
+    ],
+)
+def test_bonus_confidence_scores_separate_hedged_from_firm_statements(message: str, low_or_high: str) -> None:
+    from memory_store import extract_profile_facts
+
+    facts = extract_profile_facts(message)
+    assert facts, message
+    for _value, confidence in facts.values():
+        assert (confidence >= 0.7) if low_or_high == "high" else (confidence < 0.7)
+
+
 # ---------------------------------------------------------------- bonus B2: memory decay
 def test_bonus_memory_decay_is_deterministic(tmp_path: Path) -> None:
     now = [1000.0]
     agent = AdvancedAgent(make_config(tmp_path), force_offline=True, decay_seconds=100, clock=lambda: now[0])
-    agent.reply("an", "t", "Mình tên là Ngọc An. Mình đang ở Huế.")
+    agent.reply("an", "t", "Mình tên là Ngọc An. Mình đang ở Huế. Mình làm backend engineer.")
     now[0] = 1050.0
-    agent.reply("an", "t", "Mình đang ở Huế.")                            # nhắc lại -> làm mới fact nơi ở
-    now[0] = 1120.0                                                      # tên (t=1000) quá hạn, nơi ở (t=1050) còn
-    answer = text_of(agent, "an", "moi", "Mình tên gì và đang ở đâu?")
-    assert "huế" in answer and "ngọc an" not in answer
-    assert "chưa có thông tin về: tên" in answer
-    assert "Ngọc An" not in agent.profile_store.read_text("an")          # đã bị dọn khỏi file
+    agent.reply("an", "t", "Mình đang ở Huế.")                            # nhắc lại -> làm mới nơi ở (tần suất)
+    now[0] = 1120.0                       # nghề (t=1000) quá hạn; nơi ở (t=1050) còn; tên là fact bền, không decay
+    answer = text_of(agent, "an", "moi", "Mình tên gì, đang ở đâu và làm nghề gì?")
+    assert "ngọc an" in answer and "huế" in answer                     # fact bền + fact được làm mới còn nhớ
+    assert "backend engineer" not in answer                             # fact dễ đổi không nhắc lại thì quên
+    assert "chưa có thông tin về: nghề nghiệp hiện tại" in answer
+    profile = agent.profile_store.read_text("an")
+    assert "backend engineer" not in profile and "Ngọc An" in profile    # đã dọn khỏi file; fact bền còn
+    assert "<!--" in profile                                             # có dấu thời gian cho fact dễ đổi
+    assert "Ngọc An <!--" not in profile                                 # nhưng fact bền không có dấu
+
+    now[0] = 5000.0                                                      # rất lâu sau: nơi ở cũng hết hạn, tên vẫn còn
+    answer = text_of(agent, "an", "moi2", "Mình tên gì và đang ở đâu?")
+    assert "ngọc an" in answer and "huế" not in answer
 
     # không bật decay thì không quên và không ghi dấu thời gian
     plain = AdvancedAgent(make_config(tmp_path / "p"), force_offline=True)
-    plain.reply("an", "t", "Mình tên là Ngọc An.")
+    plain.reply("an", "t", "Mình tên là Ngọc An. Mình đang ở Huế.")
     assert "<!--" not in plain.profile_store.read_text("an")
+
+
+# ---------------------------------------------------------------- trích fact ngoài dataset
+@pytest.mark.parametrize(
+    "message, expected",
+    [
+        ("Chào, tôi tên là Nguyễn Văn An.", {"name": "Nguyễn Văn An"}),
+        ("Mình sống ở Thanh Hóa và làm kỹ sư phần mềm.", {"location": "Thanh Hóa", "profession": "kỹ sư phần mềm"}),
+        ("Mình chuyển về Đà Lạt rồi, làm giáo viên tiểu học.", {"location": "Đà Lạt", "profession": "giáo viên tiểu học"}),
+        ("Mình không còn ở Huế nữa, giờ chuyển sang sống ở Long Xuyên.", {"location": "Long Xuyên"}),
+        ("Mình làm data scientist cho một ngân hàng.", {"profession": "data scientist"}),
+        ("Nghề của mình là lập trình viên.", {"profession": "lập trình viên"}),
+        ("Mình thích uống trà đào và ăn phở.", {"favorite_drink": "trà đào", "favorite_food": "phở"}),
+        ("Món ăn yêu thích của mình là bún chả.", {"favorite_food": "bún chả"}),
+        ("Mình nuôi một con mèo tên Mướp.", {"pet": "mèo tên Mướp"}),
+        ("Mình quan tâm đến machine learning và Rust.", {"interests": "machine learning và Rust"}),
+        ("Mình là Python developer.", {"profession": "Python developer"}),       # không nhầm thành tên
+        ("Mình làm freelancer designer.", {"profession": "freelancer designer"}),
+        ("Mình hay làm ở Google nhưng ở nhà.", {}),                              # nơi làm/ở nhà không phải nơi ở
+        ("Mình đang ở nhà.", {}),
+        ("Mình có sống ở Vinh không?", {}),                                      # câu hỏi
+    ],
+)
+def test_extraction_generalizes_beyond_dataset(message: str, expected: dict) -> None:
+    assert extract_profile_updates(message) == expected
+
+
+def test_extraction_handles_unknown_city_and_correction(tmp_path: Path) -> None:
+    agent = AdvancedAgent(make_config(tmp_path), force_offline=True)
+    agent.reply("an", "t", "Mình sống ở Thanh Hóa và làm giáo viên.")          # địa danh ngoài KNOWN_LOCATIONS
+    agent.reply("an", "t", "Mình không còn làm giáo viên nữa, giờ chuyển sang kỹ sư phần mềm.")
+    answer = text_of(agent, "an", "moi", "Mình ở đâu và làm nghề gì?")
+    assert "thanh hóa" in answer and "kỹ sư phần mềm" in answer and "giáo viên" not in answer
+
+
+# ---------------------------------------------------------------- bonus B3: live qua LangChain (model giả, không cần mạng)
+def _recording_model(reply: str = "Trả lời từ model giả."):
+    pytest.importorskip("langchain_core")
+    from langchain_core.language_models.chat_models import BaseChatModel
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
+
+    class RecordingModel(BaseChatModel):
+        calls: list = []
+
+        @property
+        def _llm_type(self) -> str:
+            return "recording"
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            self.calls.append([(m.type, str(m.content)) for m in messages])
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content=reply))])
+
+    model = RecordingModel()
+    model.calls = []
+    return model
+
+
+def test_bonus_live_model_selection_defaults_to_offline(tmp_path: Path) -> None:
+    from live_model import get_live_chat_model
+
+    config = make_config(tmp_path)
+    assert get_live_chat_model(config, force_offline=True) is None
+    assert get_live_chat_model(config, force_offline=False) is None      # không có LLM_PROVIDER/credentials/CLI
+
+
+def test_bonus_advanced_live_prompt_carries_profile_across_threads(tmp_path: Path) -> None:
+    model = _recording_model()
+    config = make_config(tmp_path)
+    offline = AdvancedAgent(config, force_offline=True)
+    offline.reply("an", "hoc", "Mình tên là Ngọc An. Mình đang ở Huế.")      # học bằng đường offline xác định
+    live = AdvancedAgent(config, force_offline=False, llm=model)
+    result = live.reply("an", "thread-moi", "Mình tên gì?")
+    assert result["mode"] == "langchain" and result["response"] == "Trả lời từ model giả."
+    system, human = model.calls[-1][0], model.calls[-1][1]
+    assert system[0] == "system" and human[0] == "human"
+    assert "Ngọc An" in human[1] and "Huế" in human[1]                      # hồ sơ bền vững được đưa vào prompt
+    assert live.token_usage("thread-moi") > 0 and live.prompt_token_usage("thread-moi") > 0
+
+
+def test_bonus_advanced_live_failure_falls_back_without_double_counting(tmp_path: Path) -> None:
+    pytest.importorskip("langchain_core")
+
+    class Broken:
+        def invoke(self, *_a, **_k):
+            raise RuntimeError("hết credit")
+
+    agent = AdvancedAgent(make_config(tmp_path), force_offline=False, llm=Broken())
+    result = agent.reply("an", "t", "Mình tên là Ngọc An.")
+    assert result["mode"] == "offline"
+    assert [m["content"] for m in agent.compact_memory.context("an\x1ft")["messages"]][:1] == ["Mình tên là Ngọc An."]
+    assert len(agent.compact_memory.context("an\x1ft")["messages"]) == 2     # user + assistant, không bị nhân đôi
+
+
+def test_bonus_baseline_langchain_agent_remembers_only_within_thread(tmp_path: Path) -> None:
+    pytest.importorskip("langgraph")
+    pytest.importorskip("langchain")
+    model = _recording_model()
+    agent = BaselineAgent(make_config(tmp_path), force_offline=False, llm=model)
+    assert agent.langchain_agent is not None
+    agent.reply("an", "t1", "Mình tên là Ngọc An.")
+    result = agent.reply("an", "t1", "Mình tên gì?")
+    assert result["mode"] == "langchain"
+    assert any("Ngọc An" in text for _, text in model.calls[-1])             # cùng thread: lịch sử được đưa vào
+    agent.reply("an", "t2", "Mình tên gì?")
+    assert not any("Ngọc An" in text for _, text in model.calls[-1])         # thread mới: không có lịch sử cũ
+    assert agent.memory_file_size("an") == 0
+
+
+def test_bonus_cli_chat_model_wraps_claude_cli(tmp_path: Path, monkeypatch) -> None:
+    pytest.importorskip("langchain_core")
+    import claude_cli
+    from live_model import make_cli_chat_model
+
+    seen = {}
+
+    def fake_complete(prompt, system, timeout=120):
+        seen["prompt"], seen["system"] = prompt, system
+        return "xin chào từ CLI"
+
+    monkeypatch.setattr(claude_cli, "complete", fake_complete)
+    reply = make_cli_chat_model().invoke([("system", "Hệ thống"), ("human", "Chào bạn")])
+    assert reply.content == "xin chào từ CLI"
+    assert seen["system"] == "Hệ thống" and "Chào bạn" in seen["prompt"]

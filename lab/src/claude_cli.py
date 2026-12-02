@@ -29,8 +29,11 @@ def complete(prompt: str, system: str, timeout: int = 120) -> str:
         "--model", os.getenv("CLAUDE_CLI_MODEL", "haiku"),
         "--system-prompt", system,
     ]
+    # Bỏ các biến API khỏi môi trường của CLI: .env của lab có thể chứa ANTHROPIC_API_KEY, và nếu có biến này
+    # `claude` sẽ tính tiền vào key đó (hết credit thì lỗi) thay vì dùng đăng nhập sẵn của CLI.
+    env = {k: v for k, v in os.environ.items() if k not in {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"}}
     proc = subprocess.run(
-        cmd, input=prompt, capture_output=True, text=True, timeout=timeout,
+        cmd, input=prompt, capture_output=True, text=True, timeout=timeout, env=env,
         cwd=tempfile.gettempdir(), check=True,  # cwd trung lập: không nạp CLAUDE.md của project
     )
     text = str(json.loads(proc.stdout)["result"]).strip()

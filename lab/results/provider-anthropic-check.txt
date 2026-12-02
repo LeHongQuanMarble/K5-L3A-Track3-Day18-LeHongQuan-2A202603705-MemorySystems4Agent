@@ -1,0 +1,10 @@
+# Kiểm tra đường provider config (LLM_PROVIDER=anthropic trong .env) — key đã loại bỏ khỏi log
+live_mode: True | provider: anthropic | model: claude-haiku-4-5 | key set: True
+model class: ChatAnthropic
+mode: offline | reply: Theo hồ sơ của bạn, Tên: Ngọc An.
+provider error: AnthropicInvalidRequestError Error code: 400 - {'type': 'error', 'error': {'type': 'invalid_request_error', 'message': 'Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.'}, 'request_id': 'req_011ChcN4HomRReuScTkhoeeW'}
+# Gọi trực tiếp POST /v1/messages bằng cùng key
+key present: True | length: 106 | prefix ok: True
+HTTP 400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."},"request_id":"req_011ChcN4MyHaWp9EdSf7ykrY"}
+# Kết luận: build_chat_model(config.model) dựng được ChatAnthropic từ provider config; API trả 400 "credit balance is too low"
+# nên agent quay về offline (mode: offline) thay vì sập. Đường live thật đã chạy qua ChatClaudeCLI (live-comparison.txt).

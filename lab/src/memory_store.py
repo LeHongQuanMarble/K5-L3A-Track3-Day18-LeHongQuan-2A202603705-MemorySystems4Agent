@@ -69,25 +69,143 @@ class UserProfileStore:
 
 # ---------- Bước 3: extract_profile_updates ----------
 _NOISE = re.compile(r"chỉ là|câu đùa|đùa thôi|nói đùa|đi họp|họp ở|công tác|ví dụ cũ|ví dụ như", re.I)
-_NAME = re.compile(r"(?:mình|tôi|em)?\s*tên (?:là|mình là)\s+([^\W\d_][\w ]{0,30}?)\s*(?:[,.!;]|$| và )", re.I)
-_PROF = re.compile(
-    r"(?:chuyển sang|làm)\s+((?:[A-Za-z][\w+-]*\s?){1,3}?"
-    r"(?:engineer|developer|manager|designer|analyst|scientist|teacher|giáo viên|bác sĩ|sinh viên))",
-    re.I,
-)
-_STYLE = re.compile(r"(ngắn gọn|(?:\d+\s+)?bullet|ví dụ thực (?:tế|chiến)|có cấu trúc)", re.I)
-_DRINK = re.compile(
-    r"(?:đồ uống yêu thích là|uống)\s+((?:cà phê|trà|bia|nước)[^,.!;]*?)(?:\s+(?:như|nhưng|rồi)\b|[,.!;]|$)", re.I
-)
-_FOOD = re.compile(r"món ăn yêu thích là\s+([^,.!;]+)", re.I)
-_INTEREST = re.compile(r"(?:quan tâm(?: nhiều)? đến|thích)\s+((?:Python|AI)[^.!?;]*)", re.I)
-_PET = re.compile(r"nuôi (?:một )?(?:bé |con )?([^,.!;]+)", re.I)
+_HEDGE = re.compile(r"hình như|chắc là|có lẽ|có thể|nghe nói|không chắc|đoán là|tạm thời", re.I)
+_CORRECTION = re.compile(r"đính chính|giờ |hiện giờ|chuyển sang|không còn", re.I)
 # Giá trị trông như phần của câu hỏi/liệt kê, không phải fact thật.
 _BAD_VALUE = re.compile(r"\bgì\b|\bnào\b|yêu thích|style|trả lời mình", re.I)
 
+# Từ vựng nghề (không phân biệt hoa thường). Danh từ tiếng Anh đứng cuối cụm ("backend engineer");
+# danh từ tiếng Việt đứng đầu cụm ("kỹ sư phần mềm").
+_PROF_EN = (
+    "engineer|developer|dev|programmer|manager|designer|analyst|scientist|architect|tester|researcher|"
+    "consultant|freelancer|founder|ceo|cto|teacher|doctor|nurse|lawyer|accountant|writer"
+)
+_PROF_EN_WEAK = "devops|mlops|sre"
+_PROF_VI = (
+    "kỹ sư|lập trình viên|giáo viên|giảng viên|bác sĩ|dược sĩ|y tá|luật sư|kế toán|nhà báo|nhà văn|"
+    "nhà thiết kế|sinh viên|học sinh|nhân viên|chuyên viên|quản lý|trưởng nhóm|giám đốc|thiết kế|tài xế|đầu bếp"
+)
+_PROF_STOP = {"cho", "tại", "ở", "nữa", "và", "rồi", "từ", "của", "với", "để", "nhé", "thôi", "chứ", "mà", "nên"}
+_PROF_CUE = re.compile(
+    r"(?<!\w)(?:làm nghề|chuyển sang làm|chuyển sang|làm việc với vai trò|làm|nghề (?:của mình |của tôi )?(?:là|hiện tại là)|"
+    r"công việc (?:của mình |của tôi )?là|là)\s+(?:một |1 |1 bạn )?",
+    re.I,
+)
+_LOC_CUE = re.compile(
+    r"(?<!\w)(nơi ở(?: hiện tại| hiện nay)?(?: của mình)?(?: là)?|sống ở|sống tại|chuyển (?:sang|về|đến|tới)(?: sống)?(?: ở)?|dọn (?:sang|về|đến|tới)(?: ở)?|ở)\s+",
+    re.I,
+)
+_NAME_CUE = re.compile(r"(?<!\w)(tên (?:của )?(?:mình |tôi |em )?là|(?:gọi|kêu) (?:mình|tôi|em) là|(?:mình|tôi|em) là)\s+", re.I)
+_STYLE = re.compile(
+    r"(ngắn gọn|súc tích|từng bước|(?:\d+\s+)?bullet|ví dụ thực (?:tế|chiến)|có cấu trúc|chi tiết|đơn giản|thân thiện)", re.I
+)
+_DRINK_WORDS = r"(?:cà phê|cafe|trà|bia|nước|sinh tố|sữa|rượu|matcha|cacao|bubble tea|trà sữa)"
+_DRINK = re.compile(
+    r"(?:đồ uống (?:yêu thích|ruột)(?: của (?:mình|tôi|em))? là|thích uống|hay uống|vẫn uống|uống)\s+(" + _DRINK_WORDS + r"[^,.!;]*?)"
+    r"(?:\s+(?:như|nhưng|rồi|vì|mỗi|vào|và)\b|[,.!;]|$)",
+    re.I,
+)
+_FOOD = re.compile(
+    r"(?:món ăn (?:yêu thích|khoái khẩu|ruột)(?: của (?:mình|tôi|em))? là|món yêu thích là|thích ăn|hay ăn|và ăn)\s+((?!uống)[^,.!;]+)",
+    re.I,
+)
+_TECH = (
+    r"(?:Python|AI|ML|MLOps|DevOps|RAG|LLM|NLP|data|dữ liệu|backend|frontend|Java|JavaScript|TypeScript|Rust|Go|C\+\+|"
+    r"machine learning|deep learning|cloud|blockchain|bảo mật|security|robotics|agent)"
+)
+_INTEREST = re.compile(
+    r"(?:quan tâm(?: nhiều)?(?: đến| tới)?|đam mê|(?<!giải )thích|đang học|yêu)\s+((?:" + _TECH + r")\b[^.!?;]*)", re.I
+)
+_PET_WORDS = r"(?:chó|mèo|corgi|poodle|husky|golden|cá|chim|thỏ|hamster|rùa|vẹt)"
+_PET = re.compile(
+    r"(?:nuôi|có)\s+(?:một |1 |hai |2 )?(?:con |bé |chú |em )?((?:" + _PET_WORDS + r")[^,.!;]*|[^,.!;]*\bcorgi[^,.!;]*)", re.I
+)
+_PET_OLD = re.compile(r"nuôi (?:một )?(?:bé |con )?([^,.!;]+)", re.I)
+_NEG_BEFORE = re.compile(r"(?:chứ )?không (?:còn |hề |phải )?$|không còn $", re.I)
+_NOT_RESIDENCE_BEFORE = re.compile(r"(?:làm|việc|học|họp|thực tập|ăn|uống|chơi|nằm|ngủ)\s+$", re.I)
 
-_HEDGE = re.compile(r"hình như|chắc là|có lẽ|có thể|nghe nói|không chắc|đoán là|tạm thời", re.I)
-_CORRECTION = re.compile(r"đính chính|giờ |hiện giờ|chuyển sang|không còn", re.I)
+
+def _capitalized_run(text: str, max_words: int = 4) -> str:
+    """Các từ viết hoa liên tiếp ở đầu chuỗi ("Ngọc An", "Đà Lạt", "DũngCT Stress")."""
+    words, out = text.split(), []
+    for word in words[:max_words]:
+        core = word.strip(",.;:!?\"'()")
+        if core and core[0].isalpha() and core[0].isupper():
+            out.append(core)
+            if word != core and word[len(core):len(core) + 1] in ",.;:!?":
+                break
+        else:
+            break
+    return " ".join(out)
+
+
+def _is_negated(sent: str, start: int) -> bool:
+    return bool(_NEG_BEFORE.search(sent[max(0, start - 14):start]))
+
+
+def _extract_location(sent: str) -> str | None:
+    """Nơi ở hiện tại: bỏ địa danh bị phủ định ("không còn ở X"), lấy địa danh cuối cùng còn lại."""
+    current = None
+    for m in _LOC_CUE.finditer(sent):
+        if _is_negated(sent, m.start()):
+            continue
+        rest = sent[m.end():]
+        cue = m.group(1).casefold()
+        known = [n for n, pos in find_known_locations(rest) if pos == 0]
+        place = known[0] if known else _capitalized_run(rest, 3)
+        if not place:
+            continue
+        # "làm ở Google", "học ở Bách Khoa": nơi làm/học, không phải nơi ở (chỉ áp cho địa danh lạ)
+        if not known and _NOT_RESIDENCE_BEFORE.search(sent[max(0, m.start() - 12):m.start()]):
+            continue
+        # "chuyển sang MLOps engineer" là nghề, không phải nơi ở: địa danh lạ chỉ nhận khi cue nói rõ nơi ở/chuyển về
+        if cue.startswith(("chuyển", "dọn")) and not known and not re.search(r"ở|sống|về|đến|tới", cue.replace("chuyển sang", "")):
+            continue
+        if re.match(rf"(?:{_PROF_EN})\b", rest.split(" ", 1)[-1] if " " in rest else "", re.I) and not known:
+            continue
+        current = place
+    return current
+
+
+def _profession_phrase(rest: str) -> str | None:
+    tokens = rest.replace(",", " , ").replace(".", " . ").split()
+    words = []
+    for tok in tokens:
+        if tok in {",", "."} or tok.casefold() in _PROF_STOP and words:
+            break
+        words.append(tok)
+        if len(words) >= 5:
+            break
+    text = " ".join(words)
+    for nouns in (_PROF_EN, _PROF_EN_WEAK):
+        m = re.search(rf"(?<!\w)((?:[\w+#-]+\s+){{0,3}}?(?:{nouns})(?:\s+(?:{nouns}))*)\b", text, re.I)
+        if m:
+            return m.group(1).strip()
+    m = re.match(rf"((?:{_PROF_VI})(?:\s+(?!{'|'.join(_PROF_STOP)}\b)[\w+#-]+){{0,2}})", text, re.I)
+    return m.group(1).strip() if m else None
+
+
+def _extract_profession(sent: str) -> str | None:
+    current = None
+    for m in _PROF_CUE.finditer(sent):
+        if _is_negated(sent, m.start()):
+            continue
+        phrase = _profession_phrase(sent[m.end():])
+        if phrase:
+            current = phrase
+    return current
+
+
+def _extract_name(sent: str) -> str | None:
+    for m in _NAME_CUE.finditer(sent):
+        rest = sent[m.end():]
+        name = _capitalized_run(rest, 4)
+        if not name:
+            continue
+        if not m.group(1).casefold().startswith("tên") and _profession_phrase(rest):
+            continue  # "mình là Python developer": nghề, không phải tên
+        return name
+    return None
 
 
 def extract_profile_facts(message: str) -> dict[str, tuple[str, float]]:
@@ -103,32 +221,15 @@ def extract_profile_facts(message: str) -> dict[str, tuple[str, float]]:
         low = sent.casefold()
         facts: dict[str, str] = {}
 
-        if m := _NAME.search(sent):
-            facts["name"] = m.group(1).strip()
-
-        # nơi ở + đính chính
-        locs = find_known_locations(sent)
-        if locs and re.search(r"(?:ở|sống|chuyển (?:sang|về|đến))", low):
-            old = set()
-            for neg in re.finditer(r"không (?:còn |hề )?(?:sống |ở )", low):
-                clause = sent[neg.end():].split(",")[0]
-                old |= {n for n, _ in find_known_locations(clause)}
-            new = [n for n, _ in locs if n not in old]
-            if new:
-                facts["location"] = new[-1]
-
-        # nghề + đính chính: bỏ phần bị phủ định, chỉ xét phần còn lại
-        if "chứ không" in low:
-            prof_part = sent[: low.index("chứ không")]
-        elif "không còn" in low:
-            prof_part = sent.split(",", 1)[1] if "," in sent else ""
-        else:
-            prof_part = sent
-        if m := _PROF.search(prof_part):
-            facts["profession"] = m.group(1).strip()
+        if name := _extract_name(sent):
+            facts["name"] = name
+        if place := _extract_location(sent):
+            facts["location"] = place
+        if job := _extract_profession(sent):
+            facts["profession"] = job
 
         cues = []
-        if re.search(r"muốn|thích|hãy|trả lời|style", low):
+        if re.search(r"muốn|thích|hãy|trả lời|giải thích|style|phong cách", low):
             for c in _STYLE.findall(sent):
                 if c.casefold() not in [x.casefold() for x in cues]:
                     cues.append(c)
@@ -140,7 +241,7 @@ def extract_profile_facts(message: str) -> dict[str, tuple[str, float]]:
             facts["favorite_food"] = m.group(1).strip()
         if m := _INTEREST.search(sent):
             facts["interests"] = re.split(r"\s+và\s+(?:cà phê|chạy|nghe|cách)", m.group(1))[0].strip(" ,")
-        if m := _PET.search(sent):
+        if m := _PET.search(sent) or _PET_OLD.search(sent):
             facts["pet"] = m.group(1).strip()
 
         conf = 0.4 if _HEDGE.search(sent) else (1.0 if _CORRECTION.search(sent) else 0.95)
@@ -153,8 +254,6 @@ def extract_profile_facts(message: str) -> dict[str, tuple[str, float]]:
 def extract_profile_updates(message: str) -> dict[str, str]:
     """Mọi fact trích được (bỏ qua độ tin cậy); ngưỡng confidence do agent áp dụng."""
     return {k: v for k, (v, _) in extract_profile_facts(message).items()}
-
-
 
 
 _SEP = " | "

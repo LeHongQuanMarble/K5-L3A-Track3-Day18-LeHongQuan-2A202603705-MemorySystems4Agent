@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import re
-import subprocess
 import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
 import claude_cli
 from config import LabConfig, load_config
+from live_model import get_live_chat_model
 from memory_store import (
     PROFILE_FIELDS,
     CompactMemoryManager,
@@ -15,10 +15,11 @@ from memory_store import (
     estimate_tokens,
     extract_profile_facts,
 )
-from model_provider import build_chat_model
+from model_provider import build_chat_model, message_text
 
 _SEP = "\x1f"
 _HEADER = "# Hồ sơ người dùng"
+_STABLE_FIELDS = frozenset({"name", "favorite_drink", "favorite_food", "pet"})  # không decay
 _TS = re.compile(r"\s*<!-- t=(\d+(?:\.\d+)?) -->\s*$")   # dấu thời gian của fact (chỉ khi bật decay)
 
 # (từ khoá trong câu hỏi) -> field hồ sơ
@@ -50,14 +51,21 @@ class AdvancedAgent:
         force_offline: bool = False,
         decay_seconds: float | None = None,
         clock: Callable[[], float] = time.time,
+        llm: Any = None,
+        decay_exempt: frozenset[str] = _STABLE_FIELDS,
     ) -> None:
-        """decay_seconds=None: không decay (mặc định, dùng cho benchmark). Nếu đặt, fact không được
-        nhắc lại trong decay_seconds giây sẽ bị coi là hết hạn và bị xoá khỏi User.md (bonus B2)."""
+        """decay_seconds=None: không decay (mặc định, dùng cho benchmark). Nếu đặt, fact dễ đổi (nơi ở,
+        nghề, style, mối quan tâm) không được nhắc lại trong decay_seconds giây sẽ hết hạn và bị xoá
+        khỏi User.md; fact bền (decay_exempt: tên, đồ uống/món ăn yêu thích, thú cưng) không bao giờ
+        hết hạn (bonus B2)."""
         self.config = config or load_config()
         self.force_offline = force_offline
         self.decay_seconds = decay_seconds
         self.clock = clock
+        self.decay_exempt = frozenset(decay_exempt)
         self.use_claude_cli = claude_cli.cli_enabled(force_offline)
+        # Bonus B3: chat model LangChain qua provider config (hoặc ChatClaudeCLI); tiêm llm để test không cần mạng.
+        self.llm = llm if llm is not None else get_live_chat_model(self.config, force_offline)
         self.profile_store = UserProfileStore(self.config.state_dir / "profiles")
         self.compact_memory = CompactMemoryManager(
             threshold_tokens=self.config.compact_threshold_tokens,
@@ -117,8 +125,12 @@ class AdvancedAgent:
         text = self.profile_store.read_text(user_id) or _HEADER + "\n"
         lines = text.splitlines()
         current = self._profile_facts(user_id)
-        stamp = f" <!-- t={self.clock():.0f} -->" if self.decay_seconds is not None else ""
         for key, value in updates.items():
+            stamp = (
+                f" <!-- t={self.clock():.0f} -->"
+                if self.decay_seconds is not None and key not in self.decay_exempt
+                else ""
+            )
             if key == "response_style" and current.get("response_style"):
                 have = [x.strip() for x in current["response_style"].split(",")]
                 value = ", ".join(have + [x for x in (v.strip() for v in value.split(","))
@@ -136,11 +148,12 @@ class AdvancedAgent:
 
     # ---------- API ----------
     def reply(self, user_id: str, thread_id: str, message: str) -> dict[str, Any]:
-        if self.use_claude_cli:
+        if self.llm is not None or self.use_claude_cli:
             try:
-                return self._run_turn(user_id, thread_id, message, self._live_response, "claude-cli")
-            except (subprocess.SubprocessError, OSError, ValueError, KeyError):
-                pass  # CLI lỗi -> quay về offline; lượt này chưa được ghi nên không bị đếm đôi
+                mode = "langchain" if self.llm is not None else "claude-cli"
+                return self._run_turn(user_id, thread_id, message, self._live_response, mode)
+            except Exception:  # hết credit, lỗi mạng/CLI, model rỗng... -> quay về offline
+                pass  # _run_turn đã hoàn tác tin user nên lượt này không bị đếm đôi
         return self._reply_offline(user_id, thread_id, message)
 
     def token_usage(self, thread_id: str) -> int:
@@ -192,12 +205,20 @@ class AdvancedAgent:
             f"Tóm tắt lịch sử cũ: {ctx['summary'] or '(chưa có)'}\n\n"
             f"Tin gần đây:\n{recent}\n\nHãy trả lời tin cuối của người dùng."
         )
-        return claude_cli.complete(
-            prompt,
+        system = (
             "Bạn là trợ lý có bộ nhớ. Chỉ dùng hồ sơ, tóm tắt và tin gần đây được đưa ra; nếu hồ sơ "
             "có thông tin mới hơn thông tin cũ thì dùng thông tin mới. Không đoán điều chưa biết. "
-            "Trả lời ngắn gọn bằng tiếng Việt.",
+            "Trả lời ngắn gọn bằng tiếng Việt."
         )
+        if self.llm is not None:
+            from langchain_core.messages import HumanMessage, SystemMessage
+
+            reply = self.llm.invoke([SystemMessage(content=system), HumanMessage(content=prompt)])
+            text = message_text(reply).strip()
+            if not text:
+                raise ValueError("model trả về rỗng")
+            return text
+        return claude_cli.complete(prompt, system)
 
     def _estimate_prompt_context_tokens(self, user_id: str, thread_id: str) -> int:
         ctx = self.compact_memory.context(self._key(user_id, thread_id))

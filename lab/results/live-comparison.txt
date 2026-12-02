@@ -3,15 +3,15 @@
 | Agent | Agent tokens only | Prompt tokens processed | Cross-session recall | Response quality | Memory growth (bytes) | Compactions |
 |---|---:|---:|---:|---:|---:|---:|
 | Baseline | 2607 | 21919 | 0.00 | 0.00 | 0 | 0 |
-| Advanced | 2638 | 8585 | 1.00 | 5.00 | 294 | 10 | 
+| Advanced | 2638 | 8487 | 1.00 | 5.00 | 294 | 8 | 
 modes: {'Baseline': {'offline': 19}, 'Advanced': {'offline': 19}} 
 
 ## Stress — live (Claude CLI)
 
 | Agent | Agent tokens only | Prompt tokens processed | Cross-session recall | Response quality | Memory growth (bytes) | Compactions |
 |---|---:|---:|---:|---:|---:|---:|
-| Baseline | 6706 | 48896 | 0.00 | 0.00 | 0 | 0 |
-| Advanced | 5509 | 13026 | 1.00 | 5.00 | 294 | 28 | 
-modes: {'Baseline': {'claude-cli': 19}, 'Advanced': {'claude-cli': 19}}
+| Baseline | 6701 | 47384 | 0.00 | 0.00 | 0 | 0 |
+| Advanced | 5486 | 12830 | 1.00 | 5.00 | 294 | 28 | 
+modes: {'Baseline': {'langchain': 19}, 'Advanced': {'langchain': 19}}
 
-Thời gian live: 232s
+Thời gian live: 246s

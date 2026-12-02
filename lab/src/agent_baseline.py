@@ -6,6 +6,7 @@ from typing import Any
 
 import claude_cli
 from config import LabConfig, load_config
+from live_model import get_live_chat_model
 from memory_store import estimate_tokens, extract_profile_updates
 from model_provider import build_chat_model, message_text, turn_messages
 
@@ -35,7 +36,7 @@ class BaselineAgent:
     - Should forget long-term facts across new threads
     """
 
-    def __init__(self, config: LabConfig | None = None, force_offline: bool = False) -> None:
+    def __init__(self, config: LabConfig | None = None, force_offline: bool = False, llm: Any = None) -> None:
         self.config = config or load_config()
         self.force_offline = force_offline
         self.sessions: dict[str, SessionState] = {}
@@ -44,6 +45,13 @@ class BaselineAgent:
         # if not force_offline and self.config.live_mode:
         #     self.langchain_agent = self._maybe_build_langchain_agent()
         self.langchain_agent = None
+        # Bonus B3: agent LangChain (create_agent + InMemorySaver); llm có thể được tiêm vào để test không cần mạng.
+        self.llm = llm if llm is not None else get_live_chat_model(self.config, force_offline)
+        if self.llm is not None and not force_offline:
+            try:
+                self.langchain_agent = self._maybe_build_langchain_agent()
+            except Exception:  # thiếu langchain/langgraph -> dùng đường CLI trực tiếp hoặc offline
+                self.langchain_agent = None
         # Live qua Claude CLI (dùng đăng nhập sẵn của `claude`, không cần API key).
         # Bật bằng: LAB_USE_CLAUDE_CLI=1 (tuỳ chọn CLAUDE_CLI_MODEL, mặc định "haiku").
         self.use_claude_cli = claude_cli.cli_enabled(force_offline)
@@ -63,6 +71,11 @@ class BaselineAgent:
         - có thể thêm key khác, ví dụ `"prompt_tokens"`, `"mode"`
         """
 
+        if self.langchain_agent is not None:
+            try:
+                return self._reply_langchain(thread_id, message)
+            except Exception:
+                pass  # lỗi mạng/credit/CLI -> quay về offline để benchmark không chết
         if self.use_claude_cli:
             try:
                 return self._reply_claude_cli(thread_id, message)
@@ -157,5 +170,31 @@ class BaselineAgent:
         return {"response": text, "prompt_tokens": prompt_tokens, "mode": "claude-cli"}
 
     def _maybe_build_langchain_agent(self):
-        """Bonus LangChain: bỏ qua, dùng đường Claude CLI ở trên."""
-        raise NotImplementedError
+        """Agent LangChain chỉ nhớ theo thread (InMemorySaver), không có User.md — đúng vai trò đối chứng."""
+        from langchain.agents import create_agent
+        from langgraph.checkpoint.memory import InMemorySaver
+
+        return create_agent(
+            self.llm,
+            tools=[],
+            system_prompt="Bạn là trợ lý. Chỉ dựa vào cuộc trò chuyện được đưa ra, không đoán thông tin "
+            "người dùng chưa nói. Trả lời ngắn gọn bằng tiếng Việt.",
+            checkpointer=InMemorySaver(),
+        )
+
+    def _reply_langchain(self, thread_id: str, message: str) -> dict[str, Any]:
+        session = self._session(thread_id)
+        result = self.langchain_agent.invoke(
+            {"messages": [{"role": "user", "content": message}]},
+            config={"configurable": {"thread_id": thread_id}},  # InMemorySaver nhớ theo thread_id
+        )
+        text = message_text(result["messages"][-1]).strip()
+        if not text:
+            raise ValueError("model trả về rỗng")
+        # Cùng cách ước lượng như offline để hai chế độ so sánh được.
+        prompt_tokens = sum(estimate_tokens(m["content"]) for m in session.messages) + estimate_tokens(message)
+        session.messages.append({"role": "user", "content": message})
+        session.messages.append({"role": "assistant", "content": text})
+        session.token_usage += estimate_tokens(message) + estimate_tokens(text)
+        session.prompt_tokens_processed += prompt_tokens
+        return {"response": text, "prompt_tokens": prompt_tokens, "mode": "langchain"}
