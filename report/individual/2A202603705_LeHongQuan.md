@@ -4,7 +4,7 @@
 
 - Họ và tên: Lê Hồng Quân
 - MSSV: 2A202603705
-- Link repo và commit code đã chạy: https://github.com/LeHongQuanMarble/K5-L3A-Track3-Day18-LeHongQuan-2A202603705-MemorySystems4Agent — **commit: [điền sau khi commit]** (log trong `lab/results/` chạy trên working tree trước khi commit; nền là `fab9df1`)
+- Link repo và commit code đã chạy: https://github.com/LeHongQuanMarble/K5-L3A-Track3-Day18-LeHongQuan-2A202603705-MemorySystems4Agent — **commit code đã chạy: `9b325dc`** (log trong `lab/results/` chạy trên đúng nội dung code của commit này)
 - Môi trường: Python 3.12.3, Linux 7.0.0-38-generic, venv `.venv`; chỉ chạy offline cho phần bắt buộc.
 - Lệnh chạy (từ root, bash, `set -o pipefail`):
 
@@ -78,7 +78,7 @@ Ca ngoài dataset: `test_question_and_noise_do_not_overwrite_facts` (câu hỏi,
 - **B2 — memory decay** (`AdvancedAgent(decay_seconds=..., clock=...)`; mặc định tắt nên benchmark không đổi). Khi bật, mỗi fact có dấu thời gian `<!-- t=... -->`, nhắc lại sẽ làm mới, quá hạn thì bị xoá khỏi `User.md` trước lượt kế. `test_bonus_memory_decay_is_deterministic` dùng đồng hồ giả: fact không nhắc lại bị quên, fact được nhắc lại còn, tắt decay thì không có dấu thời gian. Rủi ro: fact vẫn đúng (ví dụ tên) cũng bị quên nếu người dùng không nhắc lại; chưa phân biệt fact bền (tên) với fact dễ đổi (nơi ở).
 - **B3 — live mode** (`claude_cli.py`, `live_compare.py`, đường live trong cả hai agent). Dùng `claude` CLI đã đăng nhập thay API key (`LAB_USE_CLAUDE_CLI=1`); **không** dùng `build_chat_model`/provider config và chưa thử LangChain (`.venv` chưa cài SDK), nên có thể không đủ tiêu chí "dùng provider config" của B3. Log: `lab/results/live-comparison.txt` (không có secret), bộ Stress, cả 19 lượt mỗi agent đều đi qua CLI (`modes` xác nhận, không fallback): offline Advanced prompt 8585 so với live 13026; Baseline offline 21919 so với live 48896; recall Advanced 1.00, Baseline 0.00 ở cả hai chế độ. Chi phí/rủi ro: ~232 giây cho 38 lượt; mỗi lượt gửi hồ sơ + lịch sử tới dịch vụ ngoài; kết quả không xác định; việc trích fact vẫn bằng regex (LLM chỉ sinh response). Chưa chạy bộ Standard ở chế độ live.
 
-**Tự chấm**: bắt buộc C1 5/5, C2 10/10, C3 15/15, C4 10/10, C5 15/15, C6 10/10, C7 10/10, C8 10/10, C9 5/5, C10 chưa chắc đủ 10 vì còn ô commit chưa điền → ≈ 90–100/100. 
+**Tự chấm (dự kiến, người chấm quyết định)**: bắt buộc C1 5/5, C2 10/10, C3 15/15, C4 10/10, C5 15/15, C6 10/10, C7 10/10, C8 10/10, C9 5/5, C10 10/10 → 100/100. Bonus (chấm riêng): B1 3/3, B2 2/3 (chưa phân biệt fact bền với fact dễ đổi), B3 2/4 (dùng Claude CLI, không dùng provider config). Phần còn thiếu: trích fact bằng regex hẹp; chưa chạy live cho Standard; chưa thử LangChain/`build_chat_model`.
 
 ## AI, tài liệu tham khảo và khó khăn
 
