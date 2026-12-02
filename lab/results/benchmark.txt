@@ -1,0 +1,13 @@
+## Standard: 10 conversation, 101 lượt, 14 câu recall
+
+| Agent | Agent tokens only | Prompt tokens processed | Cross-session recall | Response quality | Memory growth (bytes) | Compactions |
+|---|---:|---:|---:|---:|---:|---:|
+| Baseline | 3009 | 13580 | 0.00 | 0.00 | 0 | 0 |
+| Advanced | 2737 | 19643 | 1.00 | 5.00 | 407 | 0 |
+
+## Stress: 1 conversation, 16 lượt, 3 câu recall
+
+| Agent | Agent tokens only | Prompt tokens processed | Cross-session recall | Response quality | Memory growth (bytes) | Compactions |
+|---|---:|---:|---:|---:|---:|---:|
+| Baseline | 2607 | 21919 | 0.00 | 0.00 | 0 | 0 |
+| Advanced | 2638 | 8585 | 1.00 | 5.00 | 294 | 10 |
