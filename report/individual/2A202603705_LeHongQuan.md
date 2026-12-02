@@ -4,7 +4,7 @@
 
 - Họ và tên: Lê Hồng Quân
 - MSSV: 2A202603705
-- Link repo và commit code đã chạy: https://github.com/LeHongQuanMarble/K5-L3A-Track3-Day18-LeHongQuan-2A202603705-MemorySystems4Agent — **commit code đã chạy: `9b325dc`** (log trong `lab/results/` chạy trên đúng nội dung code của commit này)
+- Link repo và commit code đã chạy: https://github.com/LeHongQuanMarble/K5-L3A-Track3-Day18-LeHongQuan-2A202603705-MemorySystems4Agent — **commit code đã chạy: `b2d4478`** (log trong `lab/results/` chạy trên đúng nội dung code của commit này)
 - Môi trường: Python 3.12.3, Linux 7.0.0-38-generic, venv `.venv`; chỉ chạy offline cho phần bắt buộc.
 - Lệnh chạy (từ root, bash, `set -o pipefail`):
 
